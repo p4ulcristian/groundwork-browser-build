@@ -25,10 +25,13 @@
 
    Loaded without shadow-cljs: an app's server takes this half in
    production (deps.edn, :deps/root \"page\"), and the whole library only
-   in its build aliases."
+   in its build aliases. One file for the JVM and Node (a ClojureScript
+   server on Node reads the same manifests)."
   (:require
-   [clojure.edn :as edn]
-   [clojure.java.io :as io]
+   #?(:clj [clojure.edn :as edn] :cljs [cljs.reader :as edn])
+   #?(:clj [clojure.java.io :as io])
+   #?(:cljs ["node:fs" :as fs])
+   #?(:cljs ["node:path" :as path])
    [malli.core :as malli]
    [malli.error :as malli-error]))
 
@@ -57,11 +60,12 @@
   "The manifest the build wrote into <files-folder>/<kind>, each entry
    {:module-id :output-name …}; none stops, named: build first."
   [files-folder kind]
-  (let [manifest (io/file files-folder kind "manifest.edn")]
-    (when-not (.exists manifest)
+  (let [manifest #?(:clj (io/file files-folder kind "manifest.edn")
+                    :cljs (path/join files-folder kind "manifest.edn"))]
+    (when-not #?(:clj (.exists manifest) :cljs (fs/existsSync manifest))
       (throw (ex-info (str "No browser build in " files-folder " (no " kind "/manifest.edn): watch it or release-build it first")
                       {:type :groundwork-browser-build/not-built :files-folder files-folder :manifest (str manifest)})))
-    (edn/read-string (slurp manifest))))
+    (edn/read-string #?(:clj (slurp manifest) :cljs (fs/readFileSync manifest "utf8")))))
 
 (defn- list-modules-loaded-with
   "The module and every module it depends on, directly or through others,

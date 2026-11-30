@@ -56,7 +56,9 @@
   "Every module of the build, by name, every key written out: each its
    :entries, the namespaces it holds; :depends-on, the modules it needs
    loaded first, #{} for the root; and :start, the function run once when
-   its code has loaded (shadow-cljs's :init-fn), or nil for none. One
+   its code has loaded (shadow-cljs's :init-fn), or nil for none; and,
+   optional, :prepend, text put before the module's code as it is (a
+   native import() that Closure must not rewrite). One
    module is the root, :depends-on #{}, and every other depends on it,
    directly or through others; a circle is refused (find-module-problems).
 
@@ -75,7 +77,8 @@
     [:map {:closed true}
      [:entries [:vector {:min 1} :symbol]]
      [:depends-on [:set :keyword]]
-     [:start [:maybe :qualified-symbol]]]]
+     [:start [:maybe :qualified-symbol]]
+     [:prepend {:optional true} :string]]]
    [:fn {:error/fn (fn [{:keys [value]} _] (str/join "; " (find-module-problems value)))}
     #(empty? (find-module-problems %))]])
 

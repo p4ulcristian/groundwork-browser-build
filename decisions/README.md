@@ -35,3 +35,4 @@ All but the last four were made while showroom was two libraries inside Groundwo
 - [A stylesheet paints only its own room](2026-10-15-a-stylesheet-paints-only-its-own-room.md), replaced by [A namespace names its stylesheets](2026-10-17-a-namespace-names-its-stylesheets.md)
 - [A class is a namespaced keyword](2026-10-15-a-class-is-a-namespaced-keyword.md), replaced by [A namespace names its stylesheets](2026-10-17-a-namespace-names-its-stylesheets.md)
 - [The gzipped copies are GZIPOutputStream's, at the build's level](2026-10-27-the-gzipped-copies-are-gzipoutputstreams.md) (v0.5.2)
+- [The page half runs on Node too, and a module may prepend text](2026-11-30-the-page-half-runs-on-node-and-a-module-may-prepend.md) (v0.6.0)

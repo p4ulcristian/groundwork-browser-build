@@ -59,9 +59,10 @@
    module, which carries the module loader."
   [modules]
   (into {}
-        (for [[module-id {:keys [entries depends-on start]}] modules]
+        (for [[module-id {:keys [entries depends-on start prepend]}] modules]
           [module-id (cond-> {:entries entries :depends-on depends-on}
-                       start (assoc :init-fn start))])))
+                       start (assoc :init-fn start)
+                       prepend (assoc :prepend prepend))])))
 
 (defn make-build
   "The shadow-cljs build, :watch or :release, from start-watching!'s or
