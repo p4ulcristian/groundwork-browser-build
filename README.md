@@ -21,7 +21,7 @@ prefixes added, nothing minified); with `:css nil`, it is written as the
 files are.
 
 ```clojure
-io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.0" :git/sha "b3f6750"}
+io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.1" :git/sha "89307c5"}
 ```
 
 Two halves, two public namespaces. **The build**, `groundwork-browser-build.api`,
@@ -54,8 +54,8 @@ production runs without shadow-cljs.
 
 ```clojure
 ;; deps.edn: the build aliases, never :deps
-:browser-build   {:extra-deps {io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.0" :git/sha "b3f6750"}}}
-:browser-release {:extra-deps {io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.0" :git/sha "b3f6750"}}
+:browser-build   {:extra-deps {io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.1" :git/sha "89307c5"}}}
+:browser-release {:extra-deps {io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.1" :git/sha "89307c5"}}
                   :exec-fn    groundwork-browser-build.api/build-for-release!
                   :exec-args  {:modules            {:base {:entries [app.browser.base] :depends-on #{} :start nil}   ; the root
                                                      :shop {:entries [app.shop.boot] :depends-on #{:base} :start app.shop.boot/start!}
