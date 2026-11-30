@@ -233,7 +233,8 @@
    ClojureScript a failure came from (anyone can read it);
    :gzip-level: how hard the .gz copies are squeezed, 1 (fast) to 9
    (smallest);
-   :package-installer: what installed node_modules, whose record says
+   :package-installer: nil for an app whose page ships built (its packages are only the
+   build's: no npm check); else what installed node_modules, whose record says
    which packages are the app's own (groundwork-browser-build.npm): :npm
    (node_modules/.package-lock.json) or :bun (bun.lock).
 
@@ -246,7 +247,7 @@
         (concat build-entries
                 [[:source-maps? :boolean]
                  [:gzip-level [:int {:min 1 :max 9}]]
-                 [:package-installer [:enum :npm :bun]]])))
+                 [:package-installer [:maybe [:enum :npm :bun]]]])))
 
 (defn check-data-for-shape
   "Returns the data; throws {:type kind :errors …} with every problem at

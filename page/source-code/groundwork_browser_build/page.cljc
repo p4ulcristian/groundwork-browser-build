@@ -86,7 +86,8 @@
    [...] :scripts [...]}: the module's and every one it depends on, each
    after those it depends on, as served paths (/css/…, /js/…), the plain
    names of a watched build or the hashed names of a released one, as the
-   manifests list them. The options are page-options-shape's, checked; a
+   manifests list them (a released module without styles has no
+   stylesheet). The options are page-options-shape's, checked; a
    module the build doesn't have is :groundwork-browser-build/unknown-module,
    naming those it has."
   [{:keys [files-folder module] :as options}]
@@ -99,7 +100,7 @@
                       {:type :groundwork-browser-build/unknown-module :module module :modules (vec (sort known))})))
     (let [loaded (list-modules-loaded-with js-manifest module)
           js-by-id (into {} (map (juxt :module-id :output-name)) js-manifest)]
-      {:stylesheets (mapv #(str "/css/" (css-by-id %)) loaded)
+      {:stylesheets (into [] (keep #(some->> (css-by-id %) (str "/css/"))) loaded)
        :scripts     (mapv #(str "/js/" (js-by-id %)) loaded)})))
 
 (defn stylesheets-for-load-module

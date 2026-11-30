@@ -143,14 +143,18 @@
   "Writes each module's bundle, rewritten (make-rewrite), into the folder:
    <module>.css while watching, <module>.<hash>.css when released, the
    hash of what is written; and the manifest of them all, css/manifest.edn,
-   both ways, which groundwork-browser-build.api's files-for-page reads."
+   both ways, which groundwork-browser-build.page's files-for-page reads.
+   Released, a module without styles gets no bundle and no manifest entry,
+   so no page links an empty file; watched, every module has one, since a
+   save may give it styles."
   [paths-by-module files-folder release? rewrite]
   (spit (io/file files-folder "css" "manifest.edn")
         (pr-str (vec (for [[module-id paths] (sort-by key paths-by-module)
                            :let [text        (rewrite (make-bundle-text paths))
                                  output-name (if release?
                                                (str (name module-id) "." (hash-text text) ".css")
-                                               (str (name module-id) ".css"))]]
+                                               (str (name module-id) ".css"))]
+                           :when (not (and release? (str/blank? text)))]
                        (do (write-if-changed! (io/file files-folder "css" output-name) text)
                            {:module-id module-id :output-name output-name}))))))
 

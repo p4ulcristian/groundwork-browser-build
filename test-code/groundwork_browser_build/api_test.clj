@@ -144,8 +144,9 @@
           css-of    #(slurp (io/file files-folder "css" (name-of css-files %)))
           on-disk?  #(.exists (io/file files-folder (subs % 1)))
           files-of  #(page/files-for-page {:files-folder files-folder :module %})]
-      (is (= #{:base :sheets :site :shop :site-sheets :qr} (set (map :module-id js-files)) (set (map :module-id css-files)))
-          "every module its own file and its own stylesheet bundle")
+      (is (= #{:base :sheets :site :shop :site-sheets :qr} (set (map :module-id js-files))) "every module its own file")
+      (is (= #{:base :sheets :site :shop :qr} (set (map :module-id css-files)))
+          "and its own stylesheet bundle, but the site-sheets, which names none")
       (testing "a page links its module and every one it depends on, in dependency order, the hashed names"
         (is (= {:stylesheets [(str "/css/" (name-of css-files :base)) (str "/css/" (name-of css-files :site))]
                 :scripts     [(str "/js/" (name-of js-files :base)) (str "/js/" (name-of js-files :site))]}
@@ -162,6 +163,9 @@
                  (set (map #(keyword (first (str/split (last (str/split % #"/")) #"\."))) scripts))))
           (is (is-after-its-dependencies? scripts) "any module can start a page, each file after those it depends on")
           (is (is-after-its-dependencies? stylesheets))
+          (is (= #{:base :site :sheets}
+                 (set (map #(keyword (first (str/split (last (str/split % #"/")) #"\."))) stylesheets)))
+              "no link for a module without styles")
           (is (every? on-disk? (concat scripts stylesheets)) "each path is a built file, served from the files folder at /")))
       (testing "the code of a shared chunk stays in its module"
         (is (str/includes? (js-of :sheets) "sheets-module-here"))
@@ -185,12 +189,13 @@
         (is (= "/*! groundwork_browser_build/pages_check/shop.css */
 .shop-check { color: olive; }
 " (css-of :shop)))
-        (is (= "" (css-of :site-sheets)) "a module that names none has an empty bundle")
+        (is (nil? (name-of css-files :site-sheets)) "a module that names none has no bundle, so no page links an empty file")
+        (is (not-any? #(str/starts-with? (.getName %) "site-sheets") (.listFiles (io/file files-folder "css"))))
         (is (every? #(.exists (io/file files-folder "css" (str (:output-name %) ".gz"))) css-files) "gzipped too"))
       (testing "load-module! is handed every module's bundle"
         (is (= (into (sorted-map) (map (fn [{:keys [module-id output-name]}] [(name module-id) (str "/css/" output-name)])) css-files)
                (page/stylesheets-for-load-module {:files-folder files-folder})))
-        (is (= ["base" "qr" "sheets" "shop" "site" "site-sheets"]
+        (is (= ["base" "qr" "sheets" "shop" "site"]
                (keys (page/stylesheets-for-load-module {:files-folder files-folder})))))
       (testing "refusals, named"
         (is (= {:type :groundwork-browser-build/unknown-module}
@@ -355,6 +360,13 @@
                                                                             :on-undefined-custom-property
                                                                             :custom-properties-set-elsewhere)))))))
       "a watch writes both out too"))
+
+(deftest the-npm-check-runs-only-with-a-package-installer
+  (let [hooks #(->> (browser-build/make-build :release (assoc (make-release-options 'app.main/start!) :package-installer %))
+                    :build-hooks (map first) set)]
+    (is (contains? (hooks :npm) `groundwork-browser-build.npm/check-npm-packages))
+    (is (not (contains? (hooks nil) `groundwork-browser-build.npm/check-npm-packages))
+        "nil: the page ships built, its packages need not be the app's own")))
 
 (deftest every-option-is-required
   (testing "build-for-release! names each missing option, before anything is built"
