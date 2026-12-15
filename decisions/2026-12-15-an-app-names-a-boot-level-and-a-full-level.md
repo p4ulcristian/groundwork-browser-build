@@ -1,6 +1,6 @@
 # An app names a boot level and a full level of browsers
 
-> The user's decision, 2026-12-15 (Iron Rainbow's customizer was dead on an iPad on Safari 15.5). Since v0.7.0.
+> The user's decision, 2026-12-15 (Iron Rainbow's customizer was dead on an iPad on Safari 15.5). Since v0.6.2.
 
 **Decision:**
 - The app's `:browsers` replaces `:output-feature-set` and `:css {:targets}`: `{:boot {:chrome :safari :ios-safari :firefox} :full {…}}`, every version written out, `:full` at least `:boot`. `:css` becomes `:rewrite-css?`; `:lightningcss-download-timeout-ms` becomes `:download-timeout-ms`, for every pinned download.
