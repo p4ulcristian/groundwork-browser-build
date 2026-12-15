@@ -54,6 +54,7 @@
    [groundwork-browser-build.compat-data :as compat-data]
    [groundwork-browser-build.gzip :as gzip]
    [groundwork-browser-build.npm :as npm]
+   [groundwork-browser-build.polyfills :as polyfills]
    [groundwork-browser-build.script-check :as script-check]
    [groundwork-browser-build.settings :as settings]
    [groundwork-browser-build.stylesheets :as stylesheets]))
@@ -87,9 +88,11 @@
    fallback in the named stylesheets must name a custom property that is
    there (groundwork-browser-build.custom-properties), as
    :on-undefined-custom-property says. The code is compiled to the newest
-   output feature set every :boot browser reads, and Closure adds its
-   polyfills for the built-ins it uses that they lack (Array.prototype.at,
-   Object.hasOwn)."
+   output feature set every :boot browser reads, with Closure's polyfills
+   for every built-in they lack (Array.prototype.at, Object.hasOwn), the
+   npm packages' calls too (groundwork-browser-build.polyfills); making the
+   build reads MDN's browser-compat-data (fetched once into the cache
+   folder)."
   [mode {:keys [modules files-folder cache-folder browsers log resolve closure-defines
                warnings-as-errors silenced-warnings rewrite-css? download-timeout-ms
                on-undefined-custom-property custom-properties-set-elsewhere] :as options}]
@@ -112,8 +115,13 @@
                                                                      :custom-properties-set-elsewhere custom-properties-set-elsewhere})]
              :js-options       {:resolve resolve}
              :compiler-options {:output-feature-set (browsers/output-feature-set (:boot browsers))
-                                ;; Closure's own polyfills for the built-ins the :boot browsers lack
+                                ;; Closure's own polyfills for the built-ins the :boot browsers lack:
+                                ;; where it sees them called, and every one of them in the root
+                                ;; module (npm packages' calls it doesn't see), groundwork-browser-build.polyfills
                                 :rewrite-polyfills  true
+                                :force-library-injection (polyfills/libraries-for
+                                                          (compat-data/load-data! cache-folder download-timeout-ms compat-data/pinned)
+                                                          (:boot browsers))
                                 :closure-defines    closure-defines
                                 :warnings-as-errors warnings-as-errors
                                 :warnings           (zipmap silenced-warnings (repeat false))}}

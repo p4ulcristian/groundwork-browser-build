@@ -12,6 +12,7 @@
    [groundwork-browser-build.api :as browser-build]
    [groundwork-browser-build.browsers :as browsers]
    [groundwork-browser-build.compat-data :as compat-data]
+   [groundwork-browser-build.polyfills :as polyfills]
    [groundwork-browser-build.script-check :as script-check])
   (:import
    (java.nio.file Files)
@@ -51,6 +52,18 @@
       (spit file "{}")
       (is (= :groundwork-browser-build/compat-data-checksum
              (:type (ex-data (try (compat-data/load-data! folder 120000 compat-data/pinned) (catch Exception e e)))))))))
+
+(deftest every-polyfill-a-boot-browser-needs-is-forced-in
+  (is (= "javascript.builtins.Array.at" (polyfills/compat-path "Array.prototype.at")))
+  (is (= "javascript.builtins.TypedArray.at" (polyfills/compat-path "Int8Array.prototype.at")))
+  (is (= "javascript.builtins.Object.hasOwn" (polyfills/compat-path "Object.hasOwn")))
+  (is (= "javascript.builtins.AggregateError" (polyfills/compat-path "AggregateError")))
+  (let [boot (polyfills/libraries-for @data (:boot levels))
+        full (polyfills/libraries-for @data (:full levels))]
+    (is (every? boot ["es6/object/hasOwn" "es6/array/at" "es6/string/at" "es6/typedarray/at"])
+        "what Safari 14 lacks, npm packages' calls too, which Closure doesn't see")
+    (is (not (contains? boot "es6/array/from")) "what every :boot browser has isn't added")
+    (is (not (contains? full "es6/object/hasOwn")) "Safari 16 has Object.hasOwn")))
 
 (deftest a-regex-says-what-it-uses
   (is (= ["javascript.regular_expressions.lookbehind_assertion"] (script-check/regex-features "(?<=[.!?])\\s+" "")))

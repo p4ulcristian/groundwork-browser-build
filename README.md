@@ -139,9 +139,11 @@ two levels ([why](decisions/2026-12-15-an-app-names-a-boot-level-and-a-full-leve
 
 - **`:boot`**, the oldest browsers the app starts on and its core works
   in. The code is compiled to the newest output feature set they all read
-  (`:es2020` for the example), with Closure's own polyfills for the
-  built-ins they lack (`Array.prototype.at`, `Object.hasOwn`, where the
-  code uses them); the stylesheets are rewritten for them. A release
+  (`:es2020` for the example), with Closure's own polyfills for every
+  built-in they lack (`Array.prototype.at`, `Object.hasOwn`), in the root
+  module, so npm packages' calls are covered too (Closure sees only the
+  calls it compiles); the stylesheets are rewritten for them. Making the
+  build reads MDN's browser-compat-data, below. A release
   reads every script it serves (its modules and `:scripts-beside-the-build`)
   with Closure's parser: a regex feature, a class element, or anything
   Closure can't parse that a :boot browser lacks stops it, every place
