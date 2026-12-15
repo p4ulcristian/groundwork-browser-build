@@ -270,6 +270,19 @@
   (check-built-scripts! options)
   :checked)
 
+(defn polyfill-libraries
+  "The Closure polyfill libraries the build forces into its root module for
+   the :boot browsers (groundwork-browser-build.polyfills), for a build an
+   app runs beside browser-build (a worker's, in shadow-cljs.edn) to force
+   in too, as shadow-cljs's :force-library-injection. Takes :browsers,
+   :cache-folder and :download-timeout-ms (build-for-release!'s options
+   have them); reads MDN's browser-compat-data (fetched once into the cache
+   folder). Answers a sorted vector:
+   [\"es6/array/at\" \"es6/object/hasOwn\" …]."
+  [{:keys [browsers cache-folder download-timeout-ms]}]
+  (vec (polyfills/libraries-for (compat-data/load-data! cache-folder download-timeout-ms compat-data/pinned)
+                                (:boot browsers))))
+
 (defn write-browser-api-baseline!
   "Writes :browser-api-baseline from the scripts a release built (it
    builds nothing): each browser API a :full browser lacks, how often the

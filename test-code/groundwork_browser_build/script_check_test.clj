@@ -63,7 +63,9 @@
     (is (every? boot ["es6/object/hasOwn" "es6/array/at" "es6/string/at" "es6/typedarray/at"])
         "what Safari 14 lacks, npm packages' calls too, which Closure doesn't see")
     (is (not (contains? boot "es6/array/from")) "what every :boot browser has isn't added")
-    (is (not (contains? full "es6/object/hasOwn")) "Safari 16 has Object.hasOwn")))
+    (is (not (contains? full "es6/object/hasOwn")) "Safari 16 has Object.hasOwn")
+    (is (= (vec boot) (browser-build/polyfill-libraries {:browsers levels :cache-folder @cache-folder :download-timeout-ms 120000}))
+        "the api's, for builds beside browser-build")))
 
 (deftest a-regex-says-what-it-uses
   (is (= ["javascript.regular_expressions.lookbehind_assertion"] (script-check/regex-features "(?<=[.!?])\\s+" "")))

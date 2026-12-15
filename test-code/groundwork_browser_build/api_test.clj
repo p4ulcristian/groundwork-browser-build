@@ -23,7 +23,7 @@
    (java.util.zip GZIPInputStream)))
 
 (deftest the-names-of-the-api
-  (is (= '#{make-build start-watching! stop-watching! build-for-release! check-scripts! write-browser-api-baseline! use-stylesheet}
+  (is (= '#{make-build start-watching! stop-watching! build-for-release! check-scripts! write-browser-api-baseline! polyfill-libraries use-stylesheet}
          (set (keys (ns-publics 'groundwork-browser-build.api)))))
   (is (= '#{files-for-page stylesheets-for-load-module page-options-shape load-module-options-shape}
          (set (keys (ns-publics 'groundwork-browser-build.page))))
