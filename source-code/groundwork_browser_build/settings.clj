@@ -4,18 +4,10 @@
    choice), and a missing or unknown one refuses, named, with every other
    problem at once. Both maps are closed."
   (:require
-   [groundwork-browser-build.lightningcss :as lightningcss]
+   [groundwork-browser-build.browsers :as browsers]
    [clojure.string :as str]
    [malli.core :as malli]
    [malli.error :as malli-error]))
-
-(def output-feature-sets
-  "What the compiled code may use, in shadow-cljs's words, oldest first.
-   :es-unsupported leaves the code as it is written (shadow-cljs's own
-   choice when none is given)."
-  [:es5 :es2017 :es2018 :es2019 :es2020 :es2021
-   :browser-2020 :browser-2021 :browser-2022 :browser-2023 :browser-2024 :browser-2025
-   :es-next :es-unsupported])
 
 (defn- find-circle
   "A circle of modules, each depending on the next and the last on the
@@ -94,24 +86,6 @@
     [:map {:closed true} [:target [:= :global]] [:global :string]]
     [:map {:closed true} [:target [:= :npm]] [:require :string]]]])
 
-(def css-shape
-  "The CSS step, or nil: each bundle as the files are written. Else
-   {:targets \"chrome >= 119, safari >= 16.4, firefox >= 128\"}: the
-   browsers the app supports, \"<browser> >= <version>\" queries (or > <=
-   <) joined by commas, each browser one lightningcss knows
-   (lightningcss/browsers), read by browser-build before lightningcss
-   runs (lightningcss/check-targets). Each bundle is rewritten by
-   lightningcss for them (nesting flattened, -webkit- prefixes added,
-   nothing minified). The program is browser-build's own pin
-   (lightningcss/pinned), downloaded once per platform from npm's
-   registry into the cache folder and checked against its sha256 when
-   downloaded and every time it runs."
-  [:maybe [:map {:closed true}
-           [:targets [:and
-                      [:string {:min 1}]
-                      [:fn {:error/fn (fn [{:keys [value]} _] (lightningcss/check-targets value))}
-                       #(nil? (lightningcss/check-targets %))]]]]])
-
 (def custom-property-name-shape
   "A custom property's name, \"--name\"."
   [:re {:error/message "should be a custom property's name, \"--name\""} #"^--[\w-]+$"])
@@ -121,13 +95,13 @@
    [:files-folder :string]
    [:cache-folder :string]
    [:compile-threads [:int {:min 1}]]
-   [:output-feature-set (into [:enum] output-feature-sets)]
+   [:browsers browsers/browsers-shape]
    [:resolve resolve-shape]
    [:closure-defines [:map-of :symbol [:or :string :boolean number?]]]
    [:warnings-as-errors [:set :keyword]]
    [:silenced-warnings [:set :keyword]]
-   [:css css-shape]
-   [:lightningcss-download-timeout-ms [:int {:min 1}]]
+   [:rewrite-css? :boolean]
+   [:download-timeout-ms [:int {:min 1}]]
    [:on-undefined-custom-property [:enum :fail :warn]]
    [:custom-properties-set-elsewhere [:set custom-property-name-shape]]])
 
@@ -150,7 +124,15 @@
    /: <files-folder>/js and <files-folder>/css.
    :cache-folder: shadow-cljs's cache (and its port files), \".shadow-cljs\".
    :compile-threads: how many namespaces compile at once.
-   :output-feature-set: what the compiled code may use (output-feature-sets).
+   :browsers: the browsers the app supports, at two levels
+   (groundwork-browser-build.browsers): {:boot {:chrome 80 :safari 14
+   :ios-safari 14 :firefox 78} :full {:chrome 109 :safari 16 :ios-safari 16
+   :firefox 121}}. :boot, the oldest the app starts on: the code is
+   compiled for them (the newest output feature set they all read, with
+   Closure's polyfills for the built-ins they lack), the stylesheets are
+   rewritten for them, and a release stops on a script they can't read.
+   :full, the oldest the whole app works in: a release counts the browser
+   APIs used beyond it against :browser-api-baseline.
    :resolve: npm modules replaced (resolve-shape), {} for none.
    :closure-defines: goog-define values the build is compiled with,
    {malli.registry/type \"custom\"}, {} for none.
@@ -159,14 +141,15 @@
    :silenced-warnings: the compiler warnings not shown at all,
    #{:unreachable-code}, #{} for none; none of them may also stop the
    build.
-   :css: the CSS step (css-shape): {:targets \"…\"}, each bundle rewritten
-   for the app's browsers by browser-build's pinned lightningcss, or nil,
-   as the files are written.
-   :lightningcss-download-timeout-ms: how long the pinned lightningcss may
-   take to download (once per platform, into the cache folder), connecting
-   and the whole tarball; past it the build stops,
-   :groundwork-browser-build/lightningcss-download-timed-out. Written out with :css
-   nil too, which downloads nothing.
+   :rewrite-css?: true, each bundle is rewritten by browser-build's pinned
+   lightningcss for the :boot browsers (nesting flattened, prefixes added);
+   false, written as the files are.
+   :download-timeout-ms: how long each of browser-build's pinned downloads
+   may take (lightningcss's program, once per platform; MDN's
+   browser-compat-data, which a release reads), connecting and the whole
+   tarball, into the cache folder; past it the build stops,
+   :groundwork-browser-build/lightningcss-download-timed-out or
+   compat-data-download-timed-out.
    :on-undefined-custom-property: what a var(--name) without a fallback
    does when no stylesheet of the build declares --name, the build's
    ClojureScript doesn't set it and :custom-properties-set-elsewhere doesn't
@@ -225,14 +208,25 @@
 (def release-options-shape
   "build-for-release!'s options, every key required: the build's
    (:modules :files-folder :cache-folder :compile-threads
-   :output-feature-set :resolve :closure-defines :warnings-as-errors
-   :silenced-warnings :css :lightningcss-download-timeout-ms
+   :browsers :resolve :closure-defines :warnings-as-errors
+   :silenced-warnings :rewrite-css? :download-timeout-ms
    :on-undefined-custom-property :custom-properties-set-elsewhere, as
    start-watching! takes them; no :preloads, which are for development), and
    :source-maps?: a .map beside each file, so the browser shows the
    ClojureScript a failure came from (anyone can read it);
    :gzip-level: how hard the .gz copies are squeezed, 1 (fast) to 9
    (smallest);
+   :scripts-beside-the-build: the other scripts the app serves from the
+   files folder, checked with the build's own (a release stops on one a
+   :boot browser can't read, groundwork-browser-build.script-check): paths
+   under the files folder, a file or a folder read whole, [\"js/vendor\"
+   \"embed.js\"], [] for none; one that isn't there stops the release;
+   :browser-api-baseline: the file of the app's counts of browser APIs a
+   :full browser lacks, by feature (written by write-browser-api-baseline!):
+   a release stops when one is used more often; nil counts nothing;
+   :strip-script: where the release writes the script that deletes every
+   API a :boot browser lacks, for the app's end-to-end tests to add before
+   a page's scripts; nil writes none;
    :package-installer: nil for an app whose page ships built (its packages are only the
    build's: no npm check); else what installed node_modules, whose record says
    which packages are the app's own (groundwork-browser-build.npm): :npm
@@ -247,7 +241,10 @@
         (concat build-entries
                 [[:source-maps? :boolean]
                  [:gzip-level [:int {:min 1 :max 9}]]
-                 [:package-installer [:maybe [:enum :npm :bun]]]])))
+                 [:package-installer [:maybe [:enum :npm :bun]]]
+                 [:scripts-beside-the-build [:vector [:string {:min 1}]]]
+                 [:browser-api-baseline [:maybe [:string {:min 1}]]]
+                 [:strip-script [:maybe [:string {:min 1}]]]])))
 
 (defn check-data-for-shape
   "Returns the data; throws {:type kind :errors …} with every problem at

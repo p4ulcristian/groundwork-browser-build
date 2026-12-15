@@ -16,17 +16,10 @@
    checksum differs, stops the build, named."
   (:require
    [clojure.java.io :as io]
-   [clojure.string :as str])
+   [clojure.string :as str]
+   [groundwork-browser-build.registry :as registry])
   (:import
-   (java.io ByteArrayOutputStream InputStream)
-   (java.net URI)
-   (java.net.http HttpClient HttpClient$Redirect HttpRequest HttpResponse$BodyHandlers HttpTimeoutException)
-   (java.time Duration)
-   (java.util.concurrent ExecutionException TimeUnit TimeoutException)
-   (java.nio.file CopyOption Files StandardCopyOption)
-   (java.nio.file.attribute FileAttribute)
-   (java.security MessageDigest)
-   (java.util.zip GZIPInputStream)))
+   (java.io ByteArrayOutputStream)))
 
 (def platforms
   "The platforms a program can be pinned for, by browser-build's name, each
@@ -94,91 +87,6 @@
         name (when (and os arch) (str os "-" arch))]
     (when (contains? platforms name) name)))
 
-(defn- hash-file [file]
-  (let [digest (MessageDigest/getInstance "SHA-256")
-        buffer (byte-array 65536)]
-    (with-open [^InputStream in (io/input-stream file)]
-      (loop []
-        (let [n (.read in buffer)]
-          (when (pos? n)
-            (.update digest buffer 0 n)
-            (recur)))))
-    (apply str (map #(format "%02x" %) (.digest digest)))))
-
-(defn- make-tarball-address [package version]
-  (str "https://registry.npmjs.org/" package "/-/" package "-" version ".tgz"))
-
-(defn- download!
-  "The tarball at address into file, whole, within timeout-ms (connecting,
-   the answer and its body); past it, the download is stopped, named."
-  [address file timeout-ms]
-  (let [client   (-> (HttpClient/newBuilder)
-                     (.followRedirects HttpClient$Redirect/NORMAL)
-                     (.connectTimeout (Duration/ofMillis timeout-ms))
-                     (.build))
-        request  (-> (HttpRequest/newBuilder (URI. address)) (.GET) (.build))
-        sending  (.sendAsync client request (HttpResponse$BodyHandlers/ofFile (.toPath (io/file file))))
-        response (try
-                   (.get sending timeout-ms TimeUnit/MILLISECONDS)
-                   (catch TimeoutException _
-                     (.cancel sending true)
-                     (throw (ex-info (str "lightningcss wasn't downloaded within " timeout-ms " ms: " address)
-                                     {:type :groundwork-browser-build/lightningcss-download-timed-out :address address :timeout-ms timeout-ms})))
-                   (catch ExecutionException e
-                     (let [cause (.getCause e)]
-                       (throw (if (instance? HttpTimeoutException cause)   ; connecting took too long
-                                (ex-info (str "lightningcss wasn't downloaded within " timeout-ms " ms: " address)
-                                         {:type :groundwork-browser-build/lightningcss-download-timed-out :address address :timeout-ms timeout-ms}
-                                         cause)
-                                (ex-info (str "lightningcss wasn't downloaded: " address ": " (ex-message cause))
-                                         {:type :groundwork-browser-build/lightningcss-not-downloaded :address address}
-                                         cause))))))]
-    (when-not (= 200 (.statusCode response))
-      (throw (ex-info (str "lightningcss wasn't downloaded: " address " answered " (.statusCode response))
-                      {:type :groundwork-browser-build/lightningcss-not-downloaded :address address :status (.statusCode response)})))))
-
-(defn- read-tar-field [^bytes header from to]
-  (let [end (or (first (filter #(zero? (aget header %)) (range from to))) to)]
-    (String. header (int from) (int (- end from)) "UTF-8")))
-
-(defn- copy-entry-of-tarball!
-  "Copies the file at entry-name in a .tgz to out; false when it has none.
-   A tar is 512-byte blocks: a header (the name, the size in octal), then
-   the content, padded to a block."
-  [tarball entry-name out]
-  (with-open [^InputStream in (GZIPInputStream. (io/input-stream tarball))]
-    (let [read-fully! (fn [^bytes buffer]
-                        (loop [at 0]
-                          (if (= at (alength buffer))
-                            true
-                            (let [n (.read in buffer at (- (alength buffer) at))]
-                              (if (neg? n) false (recur (+ at n)))))))
-          skip-fully! (fn [n] (read-fully! (byte-array n)))]
-      (loop []
-        (let [header (byte-array 512)]
-          (if (or (not (read-fully! header)) (every? zero? header))
-            false
-            (let [name    (read-tar-field header 0 100)
-                  prefix  (read-tar-field header 345 500)
-                  path    (if (str/blank? prefix) name (str prefix "/" name))
-                  size    (Long/parseLong (str/trim (read-tar-field header 124 136)) 8)
-                  padding (mod (- 512 (mod size 512)) 512)]
-              (if (= entry-name path)
-                (let [content (byte-array size)]
-                  (read-fully! content)
-                  (io/copy content (io/file out))
-                  true)
-                (do (skip-fully! (+ size padding))
-                    (recur))))))))))
-
-(defn- check-program! [file sha256 platform version]
-  (let [actual (hash-file file)]
-    (when-not (= sha256 actual)
-      (throw (ex-info (str "lightningcss " version " for " platform " has the sha256 " actual
-                           ", not the pinned " sha256 " (" file ")")
-                      {:type :groundwork-browser-build/lightningcss-checksum :platform platform :version version
-                       :expected sha256 :actual actual :file (str file)})))))
-
 (defn find-program!
   "The path of the pinned lightningcss for this machine (pins, pinned's
    shape: browser-build's own in a build), checked against its sha256:
@@ -193,26 +101,15 @@
                            ": browser-build pins it for " (vec (sort (keys sha256))))
                       {:type :groundwork-browser-build/lightningcss-no-platform :platform platform :pinned (vec (sort (keys sha256)))})))
     (let [{:keys [package program]} (get platforms platform)
-          folder  (io/file cache-folder "lightningcss" version platform)
-          file    (io/file folder program)]
-      (when-not (.exists file)
-        (.mkdirs folder)
-        (let [work    (.toFile (Files/createTempDirectory (.toPath folder) "download" (make-array FileAttribute 0)))
-              tarball (io/file work "package.tgz")
-              fresh   (io/file work program)]
-          (try
-            (download! (make-tarball-address package version) tarball download-timeout-ms)
-            (when-not (copy-entry-of-tarball! tarball (str "package/" program) fresh)
-              (throw (ex-info (str "lightningcss " version "'s " package " has no package/" program)
-                              {:type :groundwork-browser-build/lightningcss-not-downloaded :package package :version version})))
-            (check-program! fresh pinned platform version)
-            (.setExecutable fresh true)
-            (Files/move (.toPath fresh) (.toPath file) (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE]))
-            (finally
-              (doseq [f (reverse (file-seq work))] (io/delete-file f true))))))
-      (check-program! file pinned platform version)
+          file (registry/find-file! "lightningcss" {:package    package
+                                                    :version    version
+                                                    :entry      (str "package/" program)
+                                                    :sha256     pinned
+                                                    :folder     (io/file cache-folder "lightningcss" version platform)
+                                                    :file-name  program
+                                                    :timeout-ms download-timeout-ms})]
       ;; checked, so it is the pinned program: runnable, whoever copied it here
-      (when-not (.canExecute file) (.setExecutable file true))
+      (when-not (.canExecute ^java.io.File file) (.setExecutable ^java.io.File file true))
       (str file))))
 
 (defn rewrite-css

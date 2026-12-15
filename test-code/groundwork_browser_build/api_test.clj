@@ -13,6 +13,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [groundwork-browser-build.api :as browser-build]
+   [groundwork-browser-build.compat-data :as compat-data]
    [groundwork-browser-build.lightningcss :as lightningcss]
    [groundwork-browser-build.page :as page])
   (:import
@@ -22,7 +23,7 @@
    (java.util.zip GZIPInputStream)))
 
 (deftest the-names-of-the-api
-  (is (= '#{make-build start-watching! stop-watching! build-for-release! use-stylesheet}
+  (is (= '#{make-build start-watching! stop-watching! build-for-release! write-browser-api-baseline! use-stylesheet}
          (set (keys (ns-publics 'groundwork-browser-build.api)))))
   (is (= '#{files-for-page stylesheets-for-load-module page-options-shape load-module-options-shape}
          (set (keys (ns-publics 'groundwork-browser-build.page))))
@@ -35,23 +36,44 @@
   [start]
   {:main {:entries [(symbol (namespace start))] :depends-on #{} :start start}})
 
+(def ^:private levels
+  {:boot {:chrome 80 :safari 14 :ios-safari 14 :firefox 78}
+   :full {:chrome 109 :safari 16 :ios-safari 16 :firefox 121}})
+
+(def ^:private compat-data-source (atom nil))
+
+(defn- put-compat-data-in!
+  "A cache folder with the pinned browser-compat-data already in it."
+  [cache-folder]
+  (let [source (or @compat-data-source
+                   (let [folder (str (Files/createTempDirectory "browser-build-compat" (make-array FileAttribute 0)))]
+                     (compat-data/load-data! folder 120000 compat-data/pinned)
+                     (reset! compat-data-source (io/file folder "compat-data" (:version compat-data/pinned) "data.json"))))
+        target (io/file cache-folder "compat-data" (:version compat-data/pinned) "data.json")]
+    (io/make-parents target)
+    (io/copy (io/file source) target)
+    cache-folder))
+
 (defn- make-release-options [start]
   {:modules            (make-one-module start)
    :files-folder       (make-folder)
-   :cache-folder       (make-folder)
+   :cache-folder       (put-compat-data-in! (make-folder))
    :compile-threads    2
-   :output-feature-set :es2020
+   :browsers           levels
    :resolve            {}
    :closure-defines    {}
    :warnings-as-errors #{}
    :silenced-warnings  #{}
-   :css                nil
-   :lightningcss-download-timeout-ms 120000
+   :rewrite-css?       false
+   :download-timeout-ms 120000
    :on-undefined-custom-property :fail
    :custom-properties-set-elsewhere #{}
    :source-maps?       false
    :gzip-level         9
-   :package-installer  :npm})
+   :package-installer  :npm
+   :scripts-beside-the-build []
+   :browser-api-baseline nil
+   :strip-script       nil})
 
 (def ^:private lines
   "What the tests' log has been handed, [level event data] each."
@@ -70,13 +92,13 @@
    :files-folder              (make-folder)
    :cache-folder              (make-folder)
    :compile-threads           2
-   :output-feature-set        :es2020
+   :browsers                  levels
    :resolve                   {}
    :closure-defines           {}
    :warnings-as-errors        #{}
    :silenced-warnings         #{}
-   :css                       nil
-   :lightningcss-download-timeout-ms 120000
+   :rewrite-css?              false
+   :download-timeout-ms       120000
    :on-undefined-custom-property :fail
    :custom-properties-set-elsewhere #{}
    :preloads                  []
@@ -112,7 +134,7 @@
           css (io/file files-folder "css" output-name)]
       (is (re-matches #"main\.[0-9A-F]{16}\.css" output-name))
       (is (= "/*! groundwork_browser_build/build_check.css */\n.build-check { color: rebeccapurple; }\n" (slurp css))
-          "the named stylesheet, whole, as written: :css nil")
+          "the named stylesheet, whole, as written: :rewrite-css? false")
       (is (= (slurp css) (gunzip (str css ".gz")))))))
 
 (def ^:private pages-modules
@@ -233,7 +255,7 @@
                                                                         :modules '{:a {:entries [app.a] :depends-on #{}}})))))
         "the root names its start too, nil for none")))
 
-(def ^:private targets "chrome >= 119, safari >= 16.4, firefox >= 128")
+(def ^:private targets "chrome >= 80, safari >= 14, ios_saf >= 14, firefox >= 78")
 
 (def ^:private downloaded
   "The pinned program, downloaded once for the tests that only need it there."
@@ -257,7 +279,7 @@
 
 (deftest a-release-build-rewrites-its-stylesheets-for-the-apps-browsers
   (let [{:keys [files-folder cache-folder] :as options} (assoc (make-release-options 'groundwork-browser-build.css-check.entry/start!)
-                                                              :css {:targets targets})]
+                                                              :rewrite-css? true)]
     (with-out-str (browser-build/build-for-release! options))
     (let [[{:keys [output-name]}] (edn/read-string (slurp (io/file files-folder "css" "manifest.edn")))
           css (slurp (io/file files-folder "css" output-name))]
@@ -275,7 +297,7 @@
       (spit program "not the pinned program")
       (is (= :groundwork-browser-build/lightningcss-checksum
              (find-release-refusal (assoc (make-release-options 'groundwork-browser-build.css-check.entry/start!)
-                                          :cache-folder cache-folder :css {:targets targets}))))))
+                                          :cache-folder (put-compat-data-in! cache-folder) :rewrite-css? true))))))
   (testing "a platform the pins don't name stops, named, before anything is downloaded"
     (let [cache-folder (make-folder)]
       (is (= :groundwork-browser-build/lightningcss-no-platform
@@ -286,38 +308,39 @@
   (testing "a download past its time limit stops the build, named"
     (is (= :groundwork-browser-build/lightningcss-download-timed-out
            (find-release-refusal (assoc (make-release-options 'groundwork-browser-build.css-check.entry/start!)
-                                        :css {:targets targets} :lightningcss-download-timeout-ms 1)))))
+                                        :rewrite-css? true :download-timeout-ms 1)))))
   (testing "lightningcss's own refusal stops the build, with its words"
     (is (= :groundwork-browser-build/lightningcss-failed
            (find-type-of-cause (try (lightningcss/rewrite-css "false" targets ".a { color: red }") (catch Exception e e))))
         "a program that exits with an error")))
 
-(deftest the-css-step-is-written-out
-  (testing "the app writes only its targets: the program is browser-build's pin"
-    (is (= {:css {:lightningcss ["disallowed key"]}}
-           (:errors (find-refusal #(browser-build/make-build :release (assoc (make-release-options 'groundwork-browser-build.build-check/start!)
-                                                                        :css {:targets targets :lightningcss lightningcss/pinned}))))))
-    (is (= {:css {:targets ["missing required key"]}}
-           (:errors (find-refusal #(browser-build/make-build :release (assoc (make-release-options 'groundwork-browser-build.build-check/start!)
-                                                                        :css {}))))))
-    (is (= {:lightningcss-download-timeout-ms ["missing required key"]}
-           (:errors (find-refusal #(browser-build/make-build :release (dissoc (make-release-options 'groundwork-browser-build.build-check/start!)
-                                                                        :lightningcss-download-timeout-ms)))))
-        "the download's time limit is written out, with :css nil too"))
-  (testing "browser-build reads the targets itself, before lightningcss runs (which aborts on what it can't read)"
-    (let [refusal #(:errors (find-refusal (fn [] (browser-build/build-for-release! (assoc (make-release-options 'groundwork-browser-build.css-check.entry/start!)
-                                                                                         :css {:targets %})))))]
-      (is (str/starts-with? (first (get-in (refusal "chrome >= 119, nosuch >= 1") [:css :targets]))
-                            "names browsers lightningcss doesn't know: [\"nosuch\"]; it knows [\"and_chr\" ")
-          "an unknown browser, named, refused with the options")
-      (is (= ["browser-build reads only \"<browser> >= <version>\" queries (or > <= <), joined by commas, not [\"not dead\" \"safari 16.4\"]"]
-             (get-in (refusal "not dead, safari 16.4, chrome >= 119") [:css :targets]))
-          "a query it doesn't read: an exact version, a browserslist keyword")
-      (is (= ["browser-build reads only \"<browser> >= <version>\" queries (or > <= <), joined by commas, not [\"\"]"]
-             (get-in (refusal "chrome >= 119,, safari >= 16.4") [:css :targets]))
-          "an empty query")
-      (is (nil? (lightningcss/check-targets "Chrome >= 119, ios >= 16.4, fx > 127, and_chr <= 140.0.1"))
-          "browsers by any case and their aliases, and each op"))))
+(deftest the-browsers-are-written-out
+  (testing "two levels, every browser of each, :full at least :boot"
+    (let [refusal #(:errors (find-refusal (fn [] (browser-build/make-build :release (assoc (make-release-options 'groundwork-browser-build.build-check/start!)
+                                                                                          :browsers %)))))]
+      (is (= {:browsers {:full ["missing required key"]}} (refusal (dissoc levels :full))))
+      (is (= {:browsers {:boot {:ios-safari ["missing required key"]}}} (refusal (update levels :boot dissoc :ios-safari))))
+      (is (= {:browsers {:boot {:edge ["disallowed key"]}}} (refusal (assoc-in levels [:boot :edge] 90))))
+      (is (= {:browsers [":full must be at least :boot for every browser; not for [:safari]"]}
+             (refusal (assoc-in levels [:full :safari] 13))))
+      (is (str/starts-with? (first (:browsers (refusal (assoc-in levels [:boot :chrome] 50))))
+                            ":boot is below what browser-build compiles to, :es2017"))))
+  (testing "the CSS step is a yes or a no; its targets are the :boot level's"
+    (is (= {:rewrite-css? ["missing required key"]}
+           (:errors (find-refusal #(browser-build/make-build :release (dissoc (make-release-options 'groundwork-browser-build.build-check/start!) :rewrite-css?))))))
+    (is (= {:css ["disallowed key"]}
+           (:errors (find-refusal #(browser-build/make-build :release (assoc (make-release-options 'groundwork-browser-build.build-check/start!) :css {:targets targets}))))))
+    (is (= {:download-timeout-ms ["missing required key"]}
+           (:errors (find-refusal #(browser-build/make-build :release (dissoc (make-release-options 'groundwork-browser-build.build-check/start!) :download-timeout-ms))))))
+    (let [hook (->> (browser-build/make-build :release (assoc (make-release-options 'groundwork-browser-build.build-check/start!) :rewrite-css? true))
+                    :build-hooks (filter #(= `groundwork-browser-build.stylesheets/bundle-stylesheets (first %))) first second)]
+      (is (= {:targets targets} (:css hook)))))
+  (testing "the code is compiled for the :boot level, with Closure's polyfills"
+    (let [{:keys [compiler-options]} (browser-build/make-build :release (make-release-options 'groundwork-browser-build.build-check/start!))]
+      (is (= :es2020 (:output-feature-set compiler-options)))
+      (is (true? (:rewrite-polyfills compiler-options)))))
+  (testing "a level's targets: browserslist's words"
+    (is (nil? (lightningcss/check-targets targets)))))
 
 (deftest a-missing-stylesheet-stops-the-build
   (is (thrown? Exception
@@ -373,9 +396,10 @@
     (let [{:keys [type errors]} (find-refusal #(browser-build/build-for-release! {:modules (make-one-module 'app.browser.main/start!)
                                                                                   :files-folder "target/public"}))]
       (is (= :groundwork-browser-build/bad-options type))
-      (is (= #{:cache-folder :compile-threads :output-feature-set :resolve :closure-defines :warnings-as-errors
-               :silenced-warnings :css :lightningcss-download-timeout-ms :on-undefined-custom-property
-               :custom-properties-set-elsewhere :source-maps? :gzip-level :package-installer}
+      (is (= #{:cache-folder :compile-threads :browsers :resolve :closure-defines :warnings-as-errors
+               :silenced-warnings :rewrite-css? :download-timeout-ms :on-undefined-custom-property
+               :custom-properties-set-elsewhere :source-maps? :gzip-level :package-installer
+               :scripts-beside-the-build :browser-api-baseline :strip-script}
              (set (keys errors))))))
   (testing "a build has no :entry: the root module's :start is the page's first"
     (is (= {:entry ["disallowed key"]}
@@ -453,7 +477,7 @@
         css-text   (slurp css-file)
         {:keys [files-folder cache-folder] :as options} (let [options (make-watch-options)]
                                                           (put-program-in! (:cache-folder options))
-                                                          (assoc options :css {:targets targets}))
+                                                          (assoc options :rewrite-css? true))
         output     (java.io.StringWriter.)]
     (try
       (let [watching (binding [*out* output] (browser-build/start-watching! options))

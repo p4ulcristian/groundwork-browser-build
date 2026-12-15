@@ -12,9 +12,11 @@
                      :modules {:base {:entries [app.browser.base] :depends-on #{} :start nil}
                                :shop {:entries [app.shop.boot] :depends-on #{:base} :start app.shop.boot/start!}}
                      :files-folder \"target/public\"
-                     :cache-folder \".shadow-cljs\" :compile-threads 4 :output-feature-set :es2020
+                     :cache-folder \".shadow-cljs\" :compile-threads 4
+                     :browsers {:boot {:chrome 80 :safari 14 :ios-safari 14 :firefox 78}
+                                :full {:chrome 109 :safari 16 :ios-safari 16 :firefox 121}}
                      :resolve {} :closure-defines {} :warnings-as-errors #{} :silenced-warnings #{}
-                     :css nil :lightningcss-download-timeout-ms 60000
+                     :rewrite-css? true :download-timeout-ms 60000
                      :on-undefined-custom-property :fail :custom-properties-set-elsewhere #{}
                      :preloads [] :devtools-host \"localhost\" :devtools-port 9630 :devtools-url nil
                      :nrepl nil :socket-repl nil
@@ -48,8 +50,11 @@
    [shadow.cljs.devtools.server.common :as shadow-common]
    [shadow.cljs.devtools.server.runtime :as shadow-runtime]
    [shadow.runtime.services :as shadow-services]
+   [groundwork-browser-build.browsers :as browsers]
+   [groundwork-browser-build.compat-data :as compat-data]
    [groundwork-browser-build.gzip :as gzip]
    [groundwork-browser-build.npm :as npm]
+   [groundwork-browser-build.script-check :as script-check]
    [groundwork-browser-build.settings :as settings]
    [groundwork-browser-build.stylesheets :as stylesheets]))
 
@@ -77,13 +82,16 @@
    compile the stylesheets each module's namespaces named become that
    module's bundle in <files-folder>/css, and css/manifest.edn lists
    them; while watching, shadow-cljs swaps a changed bundle into open
-   pages. With :css, each bundle is rewritten by browser-build's pinned
-   lightningcss first. Before it is written, every var(--name) without a
+   pages. With :rewrite-css?, each bundle is rewritten by browser-build's pinned
+   lightningcss first, for the :boot browsers. Before it is written, every var(--name) without a
    fallback in the named stylesheets must name a custom property that is
    there (groundwork-browser-build.custom-properties), as
-   :on-undefined-custom-property says."
-  [mode {:keys [modules files-folder cache-folder output-feature-set log resolve closure-defines
-               warnings-as-errors silenced-warnings css lightningcss-download-timeout-ms
+   :on-undefined-custom-property says. The code is compiled to the newest
+   output feature set every :boot browser reads, and Closure adds its
+   polyfills for the built-ins it uses that they lack (Array.prototype.at,
+   Object.hasOwn)."
+  [mode {:keys [modules files-folder cache-folder browsers log resolve closure-defines
+               warnings-as-errors silenced-warnings rewrite-css? download-timeout-ms
                on-undefined-custom-property custom-properties-set-elsewhere] :as options}]
   (case mode
     :watch   (settings/check-watch-options options)
@@ -97,12 +105,15 @@
              :module-loader    true
              ;; a release build has no log: it stops where a watch writes a warning
              :build-hooks      [(list `stylesheets/bundle-stylesheets {:files-folder files-folder :log log
-                                                                     :css css :cache-folder cache-folder
-                                                                     :lightningcss-download-timeout-ms lightningcss-download-timeout-ms
+                                                                     :css (when rewrite-css? {:targets (browsers/browserslist (:boot browsers))})
+                                                                     :cache-folder cache-folder
+                                                                     :lightningcss-download-timeout-ms download-timeout-ms
                                                                      :on-undefined-custom-property on-undefined-custom-property
                                                                      :custom-properties-set-elsewhere custom-properties-set-elsewhere})]
              :js-options       {:resolve resolve}
-             :compiler-options {:output-feature-set output-feature-set
+             :compiler-options {:output-feature-set (browsers/output-feature-set (:boot browsers))
+                                ;; Closure's own polyfills for the built-ins the :boot browsers lack
+                                :rewrite-polyfills  true
                                 :closure-defines    closure-defines
                                 :warnings-as-errors warnings-as-errors
                                 :warnings           (zipmap silenced-warnings (repeat false))}}
@@ -202,18 +213,52 @@
    (groundwork-browser-build.npm). A stylesheet beside the namespaces that none names stops it,
    and, with :on-undefined-custom-property :fail, a var(--name) without a
    fallback of a custom property nobody sets.
+   Once built, every script it serves (its modules and
+   :scripts-beside-the-build) is read against the app's :browsers
+   (groundwork-browser-build.script-check): one a :boot browser can't read
+   stops it, every place named; with :browser-api-baseline, an API a :full
+   browser lacks used more often than the baseline says stops it too. With
+   :strip-script, it writes the tests' script deleting what :boot browsers
+   lack.
    The options are groundwork-browser-build.settings/release-options-shape's, every key
    required, checked first. For the deploy: clojure -X:browser-release
    :modules … :files-folder … (and every other option)."
-  [{:keys [files-folder source-maps? gzip-level] :as options}]
+  [{:keys [files-folder source-maps? gzip-level browsers cache-folder download-timeout-ms
+           scripts-beside-the-build browser-api-baseline strip-script] :as options}]
   (let [build (make-build :release options)]
     (try
       (run-in-own-shadow-runtime (make-shadow-config options :release)
         #(shadow/release* build {:debug false :source-maps source-maps? :pseudo-names false :verbose false}))
       (catch Throwable e
         (throw (npm/tell-npm-problem-plainly e))))
+    (let [data    (compat-data/load-data! cache-folder download-timeout-ms compat-data/pinned)
+          files   (script-check/script-files files-folder scripts-beside-the-build)
+          checked (script-check/check-scripts data files-folder files browsers)]
+      (script-check/stop-on-unreadable! checked (:boot browsers))
+      (when browser-api-baseline
+        (script-check/stop-on-new-api-uses! checked browser-api-baseline (:full browsers)))
+      (when strip-script
+        (io/make-parents strip-script)
+        (spit strip-script (script-check/strip-script data (:boot browsers)))))
     (gzip-built-files! files-folder gzip-level)
     :built))
+
+(defn write-browser-api-baseline!
+  "Writes :browser-api-baseline from the scripts a release built (it
+   builds nothing): each browser API a :full browser lacks, how often the
+   scripts use it. For a new app, and when a release says a count went
+   down; a count raised by hand (a new use that is guarded) is said in the
+   change that raises it. Takes build-for-release!'s options; for the
+   command line: clojure -X:browser-release groundwork-browser-build.api/write-browser-api-baseline!"
+  [{:keys [files-folder browsers cache-folder download-timeout-ms scripts-beside-the-build browser-api-baseline] :as options}]
+  (settings/check-release-options options)
+  (when-not browser-api-baseline
+    (throw (ex-info ":browser-api-baseline is nil: nothing to write" {:type :groundwork-browser-build/no-baseline})))
+  (let [data    (compat-data/load-data! cache-folder download-timeout-ms compat-data/pinned)
+        files   (script-check/script-files files-folder scripts-beside-the-build)
+        checked (script-check/check-scripts data files-folder files browsers)]
+    (script-check/write-baseline! browser-api-baseline (:api-counts checked))
+    (:api-counts checked)))
 
 (defmacro use-stylesheet
   "Names a stylesheet this namespace needs, by its path on the classpath,

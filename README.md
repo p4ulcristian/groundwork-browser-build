@@ -14,10 +14,13 @@ the build gathers them into a bundle per module, in the order the namespaces
 are found, and checks that none beside the code is left unnamed, and that
 every `var(--name)` without a fallback names a custom property that is
 there (declared by a stylesheet of the build, set by its ClojureScript,
-or named by the app as set elsewhere). **The CSS
-step:** with `:css`, each bundle is rewritten by the lightningcss program browser-build pins
-program for the browsers the app supports (nesting flattened, `-webkit-`
-prefixes added, nothing minified); with `:css nil`, it is written as the
+or named by the app as set elsewhere). **The browsers:** two levels,
+[below](#browsers): the oldest the app starts on (compiled for, with
+Closure's polyfills; a release stops on a script they can't read) and
+the oldest it fully works in (newer APIs counted against a baseline).
+**The CSS step:** with `:rewrite-css?`, each bundle is rewritten by the lightningcss program browser-build pins
+for the app's :boot browsers (nesting flattened, `-webkit-`
+prefixes added, nothing minified); with `:rewrite-css? false`, it is written as the
 files are.
 
 ```clojure
@@ -27,8 +30,8 @@ io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.1" :git/sha "893
 Two halves, two public namespaces. **The build**, `groundwork-browser-build.api`,
 with a `.clj` half (the build, the macro) and a `.cljs` half (for the
 browser's code to require), its parts `groundwork-browser-build.stylesheets`
-and `.settings`: needs shadow-cljs, malli and jsonista (and, with `:css`, the
-lightningcss program it downloads itself; no node), and only to build: take
+and `.settings`: needs shadow-cljs, malli and jsonista (and the
+lightningcss program and MDN's browser-compat-data, which it downloads itself; no node), and only to build: take
 the whole library in the aliases you build with, never in `:deps`. **The
 page half**, `groundwork-browser-build.page`, its own deps root (`page/`,
 malli only): which files a page links, read from the build's manifests; the
@@ -64,18 +67,22 @@ production runs without shadow-cljs.
                                :files-folder       "target/public"
                                :cache-folder       ".shadow-cljs"   ; shadow-cljs's cache
                                :compile-threads    4
-                               :output-feature-set :es2020          ; what the browsers must understand
+                               :browsers           {:boot {:chrome 80  :safari 14 :ios-safari 14 :firefox 78}    ; starts, core works: below
+                                                    :full {:chrome 109 :safari 16 :ios-safari 16 :firefox 121}}  ; everything works
                                :resolve            {}               ; npm modules replaced: {"process" {:target :file :file "src/process_shim.js"}}
                                :closure-defines    {}               ; goog-defines: {malli.registry/type "custom"}
                                :warnings-as-errors #{}              ; warnings that stop the build: #{:infer-warning}
                                :silenced-warnings  #{}              ; warnings not shown: #{:unreachable-code}
-                               :css                nil              ; or the CSS step, below
-                               :lightningcss-download-timeout-ms 60000   ; the pinned program's download, once per platform
+                               :rewrite-css?       true             ; the CSS step, for the :boot browsers, below
+                               :download-timeout-ms 60000           ; each pinned download (lightningcss, browser-compat-data)
                                :on-undefined-custom-property    :fail   ; a var(--name) nobody sets: :fail or :warn, below
                                :custom-properties-set-elsewhere #{}     ; names set where the build can't see: #{"--name"}
                                :source-maps?       false            ; a .map beside each file, readable by anyone
                                :gzip-level         9                ; the .gz copies, 1 (fast) to 9 (smallest)
-                               :package-installer  :npm}}           ; what installed node_modules, whose record the npm check reads: :npm or :bun
+                               :package-installer  :npm             ; what installed node_modules, whose record the npm check reads: :npm or :bun
+                               :scripts-beside-the-build ["js/vendor"]   ; other scripts served from the files folder, checked too
+                               :browser-api-baseline "browser-api-baseline.edn"   ; the APIs beyond :full, counted; nil for none
+                               :strip-script       "target/strip-boot.js"}}       ; the tests' script, below; nil for none
 
 ;; the app's server, in development only: loaded when it watches
 (def watching ((requiring-resolve 'groundwork-browser-build.api/start-watching!)
@@ -84,13 +91,13 @@ production runs without shadow-cljs.
                 :files-folder              "target/public"
                 :cache-folder              ".shadow-cljs"
                 :compile-threads           4
-                :output-feature-set        :es2020
+                :browsers                  browsers        ; as the release's
                 :resolve                   {}
                 :closure-defines           {}
                 :warnings-as-errors        #{}
                 :silenced-warnings         #{}
-                :css                       nil             ; or the CSS step, below
-                :lightningcss-download-timeout-ms 60000
+                :rewrite-css?              true
+                :download-timeout-ms       60000
                 :on-undefined-custom-property    :fail  ; a watch logs either way and goes on
                 :custom-properties-set-elsewhere #{}
                 :preloads                  []              ; development only: namespaces loaded first, in the root
@@ -124,24 +131,44 @@ production runs without shadow-cljs.
   [:div {:class "order-card"} (:order/number order)])
 ```
 
-The CSS step, for both builds, the app's browsers only:
+<a id="browsers"></a>**The browsers, at two levels.** `:browsers` names, for Chrome, Safari
+(macOS), Safari on iOS/iPadOS and Firefox, the oldest version of each at
+two levels ([why](decisions/2026-12-15-an-app-names-a-boot-level-and-a-full-level.md)):
 
-```clojure
-:css {:targets "chrome >= 119, safari >= 16.4, firefox >= 128"}
-```
+- **`:boot`**, the oldest browsers the app starts on and its core works
+  in. The code is compiled to the newest output feature set they all read
+  (`:es2020` for the example), with Closure's own polyfills for the
+  built-ins they lack (`Array.prototype.at`, `Object.hasOwn`, where the
+  code uses them); the stylesheets are rewritten for them. A release
+  reads every script it serves (its modules and `:scripts-beside-the-build`)
+  with Closure's parser: a regex feature, a class element, or anything
+  Closure can't parse that a :boot browser lacks stops it, every place
+  named (`:groundwork-browser-build/unreadable-at-boot`). One such line drops the
+  whole script in that browser.
+- **`:full`**, the oldest browsers the whole app works in. Each use of a
+  browser API or built-in a :full browser lacks (`navigator.share`,
+  `Object.groupBy`, `OffscreenCanvas`) is counted against
+  `:browser-api-baseline` (`write-browser-api-baseline!` writes it): a
+  count above it stops the release (`:groundwork-browser-build/new-api-uses`), naming
+  each use; most are guarded, so a new one is looked at and its count
+  raised in the same change. A count below it is said, to lower it.
 
-`:targets` is `<browser> <op> <version>` queries (op `>=` `>` `<=` `<`)
-joined by commas, each browser one lightningcss knows (browserslist's
-names and aliases, `groundwork-browser-build.lightningcss/browsers`, any case).
-browser-build reads them itself before lightningcss runs, which aborts
-on a query it can't read: anything else (a browser it doesn't know, an
-exact version, a browserslist keyword such as `defaults`) is refused
-with the options, named. The program is browser-build's own pin,
+Who lacks what is MDN's browser-compat-data, browser-build's pin (8.1.13,
+its `data.json`'s sha256), fetched once from npm's registry into
+`<cache-folder>/compat-data/<version>/` within `:download-timeout-ms` and
+checked each time it is read; upgrading it is a browser-build release.
+With `:strip-script`, a release writes a script that deletes every
+built-in and API the :boot browsers lack: an app's end-to-end tests add
+it before a page's scripts (Playwright's `addInitScript`) and walk the
+app as an old browser would find it.
+
+The CSS step, `:rewrite-css? true`, rewrites each bundle for the :boot
+browsers (their versions as browserslist queries). The program is browser-build's own pin,
 lightningcss 1.33.0 and its sha256 on each platform (`linux-x64`
 `linux-arm64` `darwin-x64` `darwin-arm64` `windows-x64`), as it pins
 shadow-cljs: upgrading lightningcss is a browser-build release. It comes
 once per platform from npm's registry (the `lightningcss-cli-<platform>`
-tarball, read on the JVM), within `:lightningcss-download-timeout-ms`, is
+tarball, read on the JVM), within `:download-timeout-ms`, is
 kept in the cache folder, `<cache-folder>/lightningcss/<version>/<platform>/`,
 and is checked when downloaded and every time it runs; a platform the
 pin doesn't name (`:groundwork-browser-build/lightningcss-no-platform`), a download
