@@ -199,6 +199,19 @@
           (shadow-runtime/reset-instance!)
           (shadow-services/stop-all runtime))))))
 
+(defn- check-built-scripts!
+  [{:keys [files-folder browsers cache-folder download-timeout-ms scripts-beside-the-build browser-api-baseline strip-script]}]
+  (let [data    (compat-data/load-data! cache-folder download-timeout-ms compat-data/pinned)
+        files   (script-check/script-files files-folder scripts-beside-the-build)
+        checked (script-check/check-scripts data files-folder files browsers)]
+    (script-check/stop-on-unreadable! checked (:boot browsers))
+    (when browser-api-baseline
+      (script-check/stop-on-new-api-uses! checked browser-api-baseline (:full browsers)))
+    (when strip-script
+      (io/make-parents strip-script)
+      (spit strip-script (script-check/strip-script data (:boot browsers))))
+    checked))
+
 (defn build-for-release!
   "Compiles the browser's code once, optimized, each module's file named
    with a hash of its content (cached for ever, never stale), the
@@ -223,25 +236,31 @@
    The options are groundwork-browser-build.settings/release-options-shape's, every key
    required, checked first. For the deploy: clojure -X:browser-release
    :modules … :files-folder … (and every other option)."
-  [{:keys [files-folder source-maps? gzip-level browsers cache-folder download-timeout-ms
-           scripts-beside-the-build browser-api-baseline strip-script] :as options}]
+  [{:keys [files-folder source-maps? gzip-level] :as options}]
   (let [build (make-build :release options)]
     (try
       (run-in-own-shadow-runtime (make-shadow-config options :release)
         #(shadow/release* build {:debug false :source-maps source-maps? :pseudo-names false :verbose false}))
       (catch Throwable e
         (throw (npm/tell-npm-problem-plainly e))))
-    (let [data    (compat-data/load-data! cache-folder download-timeout-ms compat-data/pinned)
-          files   (script-check/script-files files-folder scripts-beside-the-build)
-          checked (script-check/check-scripts data files-folder files browsers)]
-      (script-check/stop-on-unreadable! checked (:boot browsers))
-      (when browser-api-baseline
-        (script-check/stop-on-new-api-uses! checked browser-api-baseline (:full browsers)))
-      (when strip-script
-        (io/make-parents strip-script)
-        (spit strip-script (script-check/strip-script data (:boot browsers)))))
+    (check-built-scripts! options)
     (gzip-built-files! files-folder gzip-level)
     :built))
+
+(defn check-scripts!
+  "The checks build-for-release! runs once it has built, alone, on the
+   files folder as it is: for scripts an app builds beside browser-build
+   (its own workers, its site pages' scripts), run once they are there.
+   Every script (the build's modules and :scripts-beside-the-build) read
+   against :browsers: one a :boot browser can't read stops it; with
+   :browser-api-baseline, an API a :full browser lacks used more often
+   than the baseline says stops it; with :strip-script, the tests' script
+   is written. Takes build-for-release!'s options; builds nothing.
+   For the command line: clojure -X:browser-release groundwork-browser-build.api/check-scripts!"
+  [options]
+  (settings/check-release-options options)
+  (check-built-scripts! options)
+  :checked)
 
 (defn write-browser-api-baseline!
   "Writes :browser-api-baseline from the scripts a release built (it

@@ -162,6 +162,11 @@
       (is (str/includes? code "Array.prototype.at") "Closure's polyfill for .at, which Safari 14 lacks")
       (is (str/includes? code "Object.hasOwn")))
     (is (str/includes? (slurp strip) "OffscreenCanvas") "the tests' strip script, written")
+    (testing "check-scripts! runs the same checks on what is there, building nothing"
+      (spit (io/file folder "worker.js") "var r = /(?<=a)b/;")
+      (is (= :checked (browser-build/check-scripts! options)))
+      (is (= :groundwork-browser-build/unreadable-at-boot
+             (:type (ex-data (try (browser-build/check-scripts! (assoc options :scripts-beside-the-build ["worker.js"])) nil (catch Exception e e)))))))
     (testing "a script beside the build that a :boot browser can't read stops the release"
       (spit (io/file folder "late.js") "var r = /(?<=a)b/;")
       (is (= :groundwork-browser-build/unreadable-at-boot
