@@ -24,7 +24,7 @@ prefixes added, nothing minified); with `:rewrite-css? false`, it is written as 
 files are.
 
 ```clojure
-io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.4" :git/sha "19f58ec"}
+io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.5" :git/sha "1480c0a"}
 ```
 
 Two halves, two public namespaces. **The build**, `groundwork-browser-build.api`,
@@ -40,7 +40,7 @@ production runs without shadow-cljs.
 
 ```clojure
 ;; deps.edn: the page half, which the server runs
-:deps {io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.4" :git/sha "19f58ec" :deps/root "page"}}
+:deps {io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.5" :git/sha "1480c0a" :deps/root "page"}}
 ```
 
 ## The api
@@ -60,8 +60,8 @@ production runs without shadow-cljs.
 
 ```clojure
 ;; deps.edn: the build aliases, never :deps
-:browser-build   {:extra-deps {io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.4" :git/sha "19f58ec"}}}
-:browser-release {:extra-deps {io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.4" :git/sha "19f58ec"}}
+:browser-build   {:extra-deps {io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.5" :git/sha "1480c0a"}}}
+:browser-release {:extra-deps {io.github.p4ulcristian/groundwork-browser-build {:git/tag "v0.6.5" :git/sha "1480c0a"}}
                   :exec-fn    groundwork-browser-build.api/build-for-release!
                   :exec-args  {:modules            {:base {:entries [app.browser.base] :depends-on #{} :start nil}   ; the root
                                                      :shop {:entries [app.shop.boot] :depends-on #{:base} :start app.shop.boot/start!}
