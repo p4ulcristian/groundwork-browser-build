@@ -6,4 +6,4 @@
 
  :deps
  {;; the options, checked
-  metosin/malli {:mvn/version "0.20.3"}}}
+  metosin/malli {:mvn/version "0.20.4"}}}
