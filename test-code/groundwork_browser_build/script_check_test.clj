@@ -167,6 +167,9 @@
                  :custom-properties-set-elsewhere #{}
                  :source-maps?       false
                  :gzip-level         1
+                 :javascript-runtime nil
+                 :minify-scripts?    false
+                 :brotli-level       nil
                  :package-installer  :npm
                  :scripts-beside-the-build []
                  :browser-api-baseline nil

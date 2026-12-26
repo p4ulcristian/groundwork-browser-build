@@ -23,11 +23,12 @@
 
 (def browsers
   "Each browser of a level, in the order every list says them, with its
-   name in browserslist (lightningcss) and in MDN's browser-compat-data."
-  [[:chrome     {:browserslist "chrome"  :compat-data "chrome"}]
-   [:safari     {:browserslist "safari"  :compat-data "safari"}]
-   [:ios-safari {:browserslist "ios_saf" :compat-data "safari_ios"}]
-   [:firefox    {:browserslist "firefox" :compat-data "firefox"}]])
+   name in browserslist (lightningcss), in MDN's browser-compat-data and in
+   oxc's targets."
+  [[:chrome     {:browserslist "chrome"  :compat-data "chrome"     :oxc "chrome"}]
+   [:safari     {:browserslist "safari"  :compat-data "safari"     :oxc "safari"}]
+   [:ios-safari {:browserslist "ios_saf" :compat-data "safari_ios" :oxc "ios"}]
+   [:firefox    {:browserslist "firefox" :compat-data "firefox"    :oxc "firefox"}]])
 
 (def ^:private version-shape
   [:and number? [:fn {:error/message "should be a version above 0, 16 or 16.4"} pos?]])
@@ -99,6 +100,12 @@
    \"chrome >= 80, safari >= 14, ios_saf >= 14, firefox >= 78\"."
   [level]
   (str/join ", " (for [[k {:keys [browserslist]}] browsers] (str browserslist " >= " (version-text (get level k))))))
+
+(defn oxc-targets
+  "A level as oxc's targets: [\"chrome80\" \"safari14\" \"ios14\"
+   \"firefox78\"]."
+  [level]
+  (vec (for [[k {:keys [oxc]}] browsers] (str oxc (version-text (get level k))))))
 
 (defn compat-data-versions
   "A level in MDN browser-compat-data's names: {\"chrome\" \"80\" …}."

@@ -8,7 +8,8 @@ with every module it depends on, linked and script-tagged at once; the others
 are loaded on demand, each styled before its code. In development it
 is watched in the server's own JVM: compiled now, again on every save, the
 new code swapped into open tabs. For the deploy it is built once: hashed
-names, a manifest, a gzipped copy of each file. **The stylesheets:** a
+names, a manifest, a gzipped copy of each file and, when the app asks, a Brotli
+one, its scripts minified by oxc. **The stylesheets:** a
 namespace names each stylesheet it needs, as a query names its `.sql` file;
 the build gathers them into a bundle per module, in the order the namespaces
 are found, and checks that none beside the code is left unnamed, and that
@@ -31,7 +32,7 @@ Two halves, two public namespaces. **The build**, `groundwork-browser-build.api`
 with a `.clj` half (the build, the macro) and a `.cljs` half (for the
 browser's code to require), its parts `groundwork-browser-build.stylesheets`
 and `.settings`: needs shadow-cljs, malli and jsonista (and the
-lightningcss program and MDN's browser-compat-data, which it downloads itself; no node), and only to build: take
+lightningcss program, oxc and MDN's browser-compat-data, which it downloads itself; the app's Node or Bun only for oxc and Brotli), and only to build: take
 the whole library in the aliases you build with, never in `:deps`. **The
 page half**, `groundwork-browser-build.page`, its own deps root (`page/`,
 malli only): which files a page links, read from the build's manifests; the
@@ -48,7 +49,7 @@ production runs without shadow-cljs.
 | name | does |
 |---|---|
 | `start-watching!` `stop-watching!` | development: watch the build in this JVM; code and a saved stylesheet are swapped into open pages; `js/<module>.js`, `css/<module>.css` and a manifest for each, written at the first compile; browser-build's messages go to the app's `:log` |
-| `build-for-release!` | the deploy: `js/<module>.<hash>.js`, `css/<module>.<hash>.css`, `manifest.edn` for each kind, and `file.gz` beside each; stops on a stylesheet no namespace names, on a `var()` of a custom property nobody sets under `:on-undefined-custom-property :fail` ([below](#custom-properties)), and, before compiling, on an npm package it needs that isn't installed as one of package.json's `dependencies` (not `devDependencies`), by the record of the installer the app names, `:package-installer` (npm's `node_modules/.package-lock.json` or bun's `bun.lock`) |
+| `build-for-release!` | the deploy: `js/<module>.<hash>.js`, `css/<module>.<hash>.css`, `manifest.edn` for each kind, and `file.gz` beside each (and `file.br`, with `:brotli-level`); stops on a stylesheet no namespace names, on a `var()` of a custom property nobody sets under `:on-undefined-custom-property :fail` ([below](#custom-properties)), and, before compiling, on an npm package it needs that isn't installed as one of package.json's `dependencies` (not `devDependencies`), by the record of the installer the app names, `:package-installer` (npm's `node_modules/.package-lock.json` or bun's `bun.lock`) |
 | `check-scripts!` | the checks a release runs once built, alone, on the files folder as it is: for scripts an app builds beside browser-build (its workers, its site pages'), run once they are there; builds nothing ([the browsers](#browsers)) |
 | `polyfill-libraries` | the Closure polyfills the build forces in for the `:boot` browsers, for a build the app runs beside browser-build (a worker's) to force in too (`:force-library-injection`) |
 | `write-browser-api-baseline!` | writes `:browser-api-baseline` from the scripts a release built: each API a `:full` browser lacks, how often it is used |
@@ -82,6 +83,9 @@ production runs without shadow-cljs.
                                :custom-properties-set-elsewhere #{}     ; names set where the build can't see: #{"--name"}
                                :source-maps?       false            ; a .map beside each file, readable by anyone
                                :gzip-level         9                ; the .gz copies, 1 (fast) to 9 (smallest)
+                               :javascript-runtime "node"           ; runs the next two: "node" or "bun"; nil for neither
+                               :minify-scripts?    true             ; the scripts through oxc after Closure, below
+                               :brotli-level       11               ; the .br copies, 1 (fast) to 11 (smallest); nil for none
                                :package-installer  :npm             ; what installed node_modules, whose record the npm check reads: :npm or :bun
                                :scripts-beside-the-build ["js/vendor"]   ; other scripts served from the files folder, checked too
                                :browser-api-baseline "browser-api-baseline.edn"   ; the APIs beyond :full, counted; nil for none
@@ -183,6 +187,19 @@ lightningcss's own refusal (`:groundwork-browser-build/lightningcss-failed`) sto
 the build, named. Each file
 in a bundle follows a `/*! path */` comment naming it, which lightningcss
 keeps ([why](decisions/2026-10-23-stylesheets-are-rewritten-for-the-apps-browsers-by-a-pinned-lightningcss.md)).
+
+**Smaller files.** With `:minify-scripts? true` the scripts go through oxc
+after Closure, for the :boot browsers, and are then checked against them.
+oxc is browser-build's own pin, 0.164.0 and its sha256 on each platform, one
+file fetched once from npm's registry into `<cache-folder>/oxc/`; the app
+installs nothing. With `:brotli-level`, each file it makes smaller gets a
+`.br` copy, which groundwork-bridge (v0.7.17 on) sends first. Both run in
+`:javascript-runtime`, the app's Node or Bun, on the PATH
+(`:groundwork-browser-build/javascript-runtime-missing`). A script oxc
+can't read stops the build (`:groundwork-browser-build/squeeze-failed`).
+Source maps wouldn't fit a minified script, so `:minify-scripts?` and
+`:source-maps?` can't both be true
+([why](decisions/2026-12-26-a-release-may-be-minified-by-oxc-and-has-brotli-copies.md)).
 
 <a id="custom-properties"></a>**Custom properties.** `var(--name)` naming a custom property nobody
 sets is valid CSS, and the browser drops the whole declaration without a

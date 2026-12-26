@@ -119,8 +119,9 @@
             found    (transient [])
             say!     (fn [^Node n kind feature]
                        (conj! found {:feature feature :kind kind :line (.getLineno n) :column (.getCharno n)
-                                     :text (let [s (.getSourceOffset n)]
-                                             (subs text (max 0 s) (min (count text) (+ (max 0 s) (max 1 (min 80 (.getLength n)))))))}))]
+                                     ;; Closure may point past the end (v20260907, a long file)
+                                     :text (let [s (min (count text) (max 0 (.getSourceOffset n)))]
+                                             (subs text s (min (count text) (+ s (max 1 (min 80 (.getLength n)))))))}))]
         (loop [stack [tree]]
           (when-let [^Node n (peek stack)]
             (let [token  (.getToken n)

@@ -57,6 +57,7 @@
    [groundwork-browser-build.polyfills :as polyfills]
    [groundwork-browser-build.script-check :as script-check]
    [groundwork-browser-build.settings :as settings]
+   [groundwork-browser-build.squeeze :as squeeze]
    [groundwork-browser-build.stylesheets :as stylesheets]))
 
 (defn- make-shadow-modules
@@ -127,6 +128,8 @@
                                 :warnings           (zipmap silenced-warnings (repeat false))}}
       (= :release mode)
       (-> (assoc-in [:compiler-options :optimizations] :advanced)
+          (cond-> (:minify-scripts? options)
+            (update :modules update-vals #(update % :prepend (fn [prepend] (str squeeze/minified-by prepend)))))
           ;; every npm package it takes code from is the app's own dependency, before compiling
           (cond-> (:package-installer options)
             (update :build-hooks conj (list `npm/check-npm-packages (:package-installer options))))
@@ -186,10 +189,18 @@
   (shadow-server/stop!)
   :stopped)
 
-(defn- gzip-built-files! [files-folder level]
-  (doseq [kind ["js" "css"]
-          {:keys [output-name]} (edn/read-string (slurp (io/file files-folder kind "manifest.edn")))]
-    (gzip/write-gzipped-copy! (io/file files-folder kind output-name) level)))
+(defn- find-built-files
+  "The files a kind's manifest lists (\"js\" or \"css\")."
+  [files-folder kind]
+  (for [{:keys [output-name]} (edn/read-string (slurp (io/file files-folder kind "manifest.edn")))]
+    (io/file files-folder kind output-name)))
+
+(defn- write-compressed-copies! [{:keys [files-folder gzip-level brotli-level] :as options}]
+  (let [files (mapcat #(find-built-files files-folder %) ["js" "css"])]
+    (doseq [file files]
+      (gzip/write-gzipped-copy! file gzip-level))
+    (when brotli-level
+      (squeeze/write-brotli-copies! options files))))
 
 (defn- run-in-own-shadow-runtime
   "Runs (f) with a shadow-cljs runtime of this configuration, made for it
@@ -225,9 +236,11 @@
    with a hash of its content (cached for ever, never stale), the
    manifests listing them (js/manifest.edn, css/manifest.edn, which
    groundwork-browser-build.page reads), and a gzipped copy of
-   each (file.gz), which the server sends to browsers that take gzip. The
-   CSS isn't minified: gzipped, its spaces and comments cost almost
-   nothing. Before any code is compiled, every npm package the build takes
+   each (file.gz), which the server sends to browsers that take gzip. With
+   :minify-scripts?, the scripts go through oxc after Closure; with
+   :brotli-level, each file gets a Brotli copy too (file.br), smaller than
+   the gzipped one (groundwork-browser-build.squeeze). The CSS isn't
+   minified: compressed, its spaces and comments cost almost nothing. Before any code is compiled, every npm package the build takes
    code from must be installed as the app's own dependency (in
    package.json's dependencies, not devDependencies): one missing, or
    installed only for development, stops the build, named
@@ -244,15 +257,18 @@
    The options are groundwork-browser-build.settings/release-options-shape's, every key
    required, checked first. For the deploy: clojure -X:browser-release
    :modules … :files-folder … (and every other option)."
-  [{:keys [files-folder source-maps? gzip-level] :as options}]
+  [{:keys [files-folder source-maps? minify-scripts?] :as options}]
   (let [build (make-build :release options)]
     (try
       (run-in-own-shadow-runtime (make-shadow-config options :release)
         #(shadow/release* build {:debug false :source-maps source-maps? :pseudo-names false :verbose false}))
       (catch Throwable e
         (throw (npm/tell-npm-problem-plainly e))))
+    ;; before the check, which reads what the browsers will get
+    (when minify-scripts?
+      (squeeze/minify-scripts! options (find-built-files files-folder "js")))
     (check-built-scripts! options)
-    (gzip-built-files! files-folder gzip-level)
+    (write-compressed-copies! options)
     :built))
 
 (defn check-scripts!

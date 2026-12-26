@@ -15,7 +15,8 @@
    [groundwork-browser-build.api :as browser-build]
    [groundwork-browser-build.compat-data :as compat-data]
    [groundwork-browser-build.lightningcss :as lightningcss]
-   [groundwork-browser-build.page :as page])
+   [groundwork-browser-build.page :as page]
+   [groundwork-browser-build.squeeze :as squeeze])
   (:import
    (java.net ServerSocket)
    (java.nio.file Files)
@@ -70,6 +71,9 @@
    :custom-properties-set-elsewhere #{}
    :source-maps?       false
    :gzip-level         9
+   :javascript-runtime nil
+   :minify-scripts?    false
+   :brotli-level       nil
    :package-installer  :npm
    :scripts-beside-the-build []
    :browser-api-baseline nil
@@ -136,6 +140,49 @@
       (is (= "/*! groundwork_browser_build/build_check.css */\n.build-check { color: rebeccapurple; }\n" (slurp css))
           "the named stylesheet, whole, as written: :rewrite-css? false")
       (is (= (slurp css) (gunzip (str css ".gz")))))))
+
+(defn- read-brotli [file]
+  (let [process (.start (ProcessBuilder. ["node" "-e" "process.stdout.write(require('zlib').brotliDecompressSync(require('fs').readFileSync(process.argv[1])))" (str file)]))]
+    (slurp (.getInputStream process))))
+
+(defn- find-script [files-folder]
+  (io/file files-folder "js" (:output-name (first (edn/read-string (slurp (io/file files-folder "js" "manifest.edn")))))))
+
+(deftest a-release-build-made-smaller
+  (let [plain    (make-release-options 'groundwork-browser-build.build-check/start!)
+        smaller  (assoc (make-release-options 'groundwork-browser-build.build-check/start!)
+                        :javascript-runtime "node" :minify-scripts? true :brotli-level 11)
+        released (fn [{:keys [files-folder] :as options}]
+                   (with-out-str (browser-build/build-for-release! options))
+                   (find-script files-folder))
+        before   (released plain)
+        after    (released smaller)]
+    (testing "the script goes through oxc"
+      (is (< (.length after) (.length before)))
+      (is (not (str/includes? (slurp after) "minified by oxc")) "the comment its name is made with is gone")
+      (is (not= (.getName before) (.getName after)) "and its name says which oxc: another one, another name"))
+    (testing "every copy is the file's own"
+      (is (= (slurp after) (gunzip (str after ".gz")) (read-brotli (str after ".br"))))
+      (is (< (.length (io/file (str after ".br"))) (.length (io/file (str after ".gz"))))))
+    (is (not (.exists (io/file (str before ".br")))) ":brotli-level nil writes none")))
+
+(deftest making-smaller-is-written-out
+  (let [options (make-release-options 'app.main/start!)
+        errors  #(:errors (find-refusal (fn [] (browser-build/make-build :release (merge options %)))))]
+    (is (= [:javascript-runtime] (keys (errors {:minify-scripts? true})) (keys (errors {:brotli-level 11}))) "each needs a runtime")
+    (is (= [:minify-scripts?] (keys (errors {:minify-scripts? true :javascript-runtime "node" :source-maps? true}))) "a source map would no longer fit")
+    (is (= [:brotli-level] (keys (errors {:brotli-level 12 :javascript-runtime "node"})))))
+  (testing "a script oxc can't read stops the release, in oxc's words"
+    (let [folder (make-folder) file (io/file folder "broken.js")]
+      (spit file "var a = ;")
+      (let [{:keys [type errors]} (find-refusal #(squeeze/minify-scripts! {:javascript-runtime "node" :cache-folder folder :download-timeout-ms 120000
+                                                                          :browsers levels} [file]))]
+        (is (= :groundwork-browser-build/squeeze-failed type))
+        (is (str/includes? errors "broken.js")))
+      (is (= "var a = ;" (slurp file)) "and is left as it was")))
+  (testing "a runtime that isn't there is named"
+    (is (= :groundwork-browser-build/javascript-runtime-missing
+           (:type (find-refusal #(squeeze/write-brotli-copies! {:javascript-runtime "no-such-runtime" :brotli-level 11} [])))))))
 
 (def ^:private pages-modules
   "A root, two page modules (the site, the shop), a chunk with the page
@@ -399,6 +446,7 @@
       (is (= #{:cache-folder :compile-threads :browsers :resolve :closure-defines :warnings-as-errors
                :silenced-warnings :rewrite-css? :download-timeout-ms :on-undefined-custom-property
                :custom-properties-set-elsewhere :source-maps? :gzip-level :package-installer
+               :javascript-runtime :minify-scripts? :brotli-level
                :scripts-beside-the-build :browser-api-baseline :strip-script}
              (set (keys errors))))))
   (testing "a build has no :entry: the root module's :start is the page's first"

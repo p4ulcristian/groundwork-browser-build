@@ -216,6 +216,13 @@
    ClojureScript a failure came from (anyone can read it);
    :gzip-level: how hard the .gz copies are squeezed, 1 (fast) to 9
    (smallest);
+   :javascript-runtime: the program that runs the two below, on the PATH,
+   \"node\" or \"bun\"; nil when neither is asked for;
+   :minify-scripts?: true, the build's scripts go through browser-build's
+   pinned oxc after Closure (groundwork-browser-build.squeeze); not with
+   :source-maps?, whose maps would no longer fit;
+   :brotli-level: how hard the .br copies are squeezed, 1 (fast) to 11
+   (smallest); nil writes none;
    :scripts-beside-the-build: the other scripts the app serves from the
    files folder, checked with the build's own (a release stops on one a
    :boot browser can't read, groundwork-browser-build.script-check): paths
@@ -241,6 +248,9 @@
         (concat build-entries
                 [[:source-maps? :boolean]
                  [:gzip-level [:int {:min 1 :max 9}]]
+                 [:javascript-runtime [:maybe [:enum "node" "bun"]]]
+                 [:minify-scripts? :boolean]
+                 [:brotli-level [:maybe [:int {:min 1 :max 11}]]]
                  [:package-installer [:maybe [:enum :npm :bun]]]
                  [:scripts-beside-the-build [:vector [:string {:min 1}]]]
                  [:browser-api-baseline [:maybe [:string {:min 1}]]]
@@ -264,9 +274,19 @@
     (when (seq both)
       {:silenced-warnings [(str "silenced and among :warnings-as-errors: " (vec both))]})))
 
+(defn- find-squeezing-problems
+  "What minifying and Brotli can't do as the options are, by option, or nil."
+  [{:keys [javascript-runtime minify-scripts? brotli-level source-maps?]}]
+  (not-empty
+   (cond-> {}
+     (and (or minify-scripts? brotli-level) (not javascript-runtime))
+     (assoc :javascript-runtime ["\"node\" or \"bun\": :minify-scripts? and :brotli-level need one"])
+     (and minify-scripts? source-maps?)
+     (assoc :minify-scripts? ["not with :source-maps?: the maps would no longer fit the scripts"]))))
+
 (defn- check-build-options [shape options]
   (check-data-for-shape "The options" :groundwork-browser-build/bad-options shape options)
-  (when-let [errors (find-warnings-both-silenced-and-stopping options)]
+  (when-let [errors (not-empty (merge (find-warnings-both-silenced-and-stopping options) (find-squeezing-problems options)))]
     (throw (ex-info (str "The options have problems: " (pr-str errors))
                     {:type :groundwork-browser-build/bad-options :errors errors})))
   options)
