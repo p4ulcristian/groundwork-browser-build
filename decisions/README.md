@@ -9,6 +9,7 @@ All but the last four were made while showroom was two libraries inside Groundwo
 ## In force
 
 - [A release may be minified by oxc, and has Brotli copies](2026-12-26-a-release-may-be-minified-by-oxc-and-has-brotli-copies.md)
+- [A slow compile is not given up](2026-12-27-a-slow-compile-is-not-given-up.md)
 - [An app names a boot level and a full level of browsers](2026-12-15-an-app-names-a-boot-level-and-a-full-level.md)
 - [A namespace names its stylesheets](2026-10-17-a-namespace-names-its-stylesheets.md), changed in part by [A def names its stylesheet](2026-10-22-a-def-names-its-stylesheet-as-a-query-names-its-sql.md), [Built files are gzipped, not minified](2026-10-22-built-files-are-gzipped-not-minified.md) and [A stylesheet uses only custom properties that are there](2026-11-09-a-stylesheet-uses-only-custom-properties-that-are-there.md)
 - [The browser build is Groundwork's: watched in development, built once by the deploy](2026-10-22-the-browser-build-is-groundworks.md), changed in part by [showroom is its own library](2026-10-22-showroom-is-its-own-library.md) and [Every value that sets behaviour is a setting](2026-10-22-every-value-that-sets-behaviour-is-a-setting.md)
