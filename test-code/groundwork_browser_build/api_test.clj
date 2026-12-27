@@ -438,6 +438,13 @@
     (is (not (contains? (hooks nil) `groundwork-browser-build.npm/check-npm-packages))
         "nil: the page ships built, its packages need not be the app's own")))
 
+(deftest a-slow-compile-is-not-given-up
+  (let [limit #(get-in % [:build-options :par-timeout])]
+    (is (= Long/MAX_VALUE
+           (limit (browser-build/make-build :release (make-release-options 'app.main/start!)))
+           (limit (browser-build/make-build :watch (assoc (make-watch-options) :cache-folder (put-compat-data-in! (make-folder))))))
+        "shadow-cljs gives one up after 60 s without a form done, on a busy machine a slow one")))
+
 (deftest every-option-is-required
   (testing "build-for-release! names each missing option, before anything is built"
     (let [{:keys [type errors]} (find-refusal #(browser-build/build-for-release! {:modules (make-one-module 'app.browser.main/start!)

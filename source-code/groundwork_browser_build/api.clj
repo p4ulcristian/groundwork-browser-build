@@ -115,6 +115,10 @@
                                                                      :on-undefined-custom-property on-undefined-custom-property
                                                                      :custom-properties-set-elsewhere custom-properties-set-elsewhere})]
              :js-options       {:resolve resolve}
+             ;; shadow-cljs gives a compile up when no form was done for :par-timeout, 60 s
+             ;; by default: on a busy machine a slow compile, not a stuck one. No limit
+             ;; (decisions/2026-12-27-a-slow-compile-is-not-given-up.md)
+             :build-options    {:par-timeout Long/MAX_VALUE}
              :compiler-options {:output-feature-set (browsers/output-feature-set (:boot browsers))
                                 ;; Closure's own polyfills for the built-ins the :boot browsers lack:
                                 ;; where it sees them called, and every one of them in the root
